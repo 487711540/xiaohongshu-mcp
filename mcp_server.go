@@ -88,6 +88,9 @@ type ReplyCommentArgs struct {
 	MaxAttempts     int    `json:"max_attempts,omitempty" jsonschema:"查找评论的最大滚动尝试次数，默认20"`
 }
 
+// GetCreatorStatsArgs 获取创作者数据总览的参数（暂无参数，预留扩展）
+type GetCreatorStatsArgs struct{}
+
 // GetNotificationsArgs 获取通知的参数
 type GetNotificationsArgs struct {
 	// Cursor 分页游标：
@@ -485,7 +488,26 @@ func registerTools(server *mcp.Server, appServer *AppServer) {
 		}),
 	)
 
-	logrus.Infof("Registered %d MCP tools", 14)
+	// 工具 15: 获取创作者数据总览
+	mcp.AddTool(server,
+		&mcp.Tool{
+			Name: "get_creator_stats",
+			Description: "获取小红书创作者数据总览（近7天）。\n" +
+				"返回字段：曝光数、观看数、点赞数、评论数、净涨粉、新增关注、\n" +
+				"封面点击率、视频完播率、收藏数、分享数、取消关注、主页访客。\n" +
+				"数据来源：creator.xiaohongshu.com 创作者后台，需已登录。",
+			Annotations: &mcp.ToolAnnotations{
+				Title:        "Get Creator Stats",
+				ReadOnlyHint: true,
+			},
+		},
+		withPanicRecovery("get_creator_stats", func(ctx context.Context, req *mcp.CallToolRequest, args GetCreatorStatsArgs) (*mcp.CallToolResult, any, error) {
+			result := appServer.handleGetCreatorStats(ctx)
+			return convertToMCPResult(result), nil, nil
+		}),
+	)
+
+	logrus.Infof("Registered %d MCP tools", 15)
 }
 
 // convertToMCPResult 将自定义的 MCPToolResult 转换为官方 SDK 的格式

@@ -158,6 +158,8 @@ func (s *XiaohongshuService) GetLoginQrcode(ctx context.Context) (*LoginQrcodeRe
 			defer deferFunc()
 
 			if loginAction.WaitForLogin(ctxTimeout) {
+				// 登录成功后，预热 creator 域名，获取 creator 专属 cookie（如 acw_tc）
+				warmupCreatorDomain(page)
 				if er := saveCookies(page); er != nil {
 					logrus.Errorf("failed to save cookies: %v", er)
 				}
@@ -633,4 +635,42 @@ func (s *XiaohongshuService) GetMyProfile(ctx context.Context) (*UserProfileResp
 	}
 
 	return response, nil
+}
+
+// GetCreatorStats 获取创作者数据总览（导航到创作者中心首页抓取）
+func (s *XiaohongshuService) GetCreatorStats(ctx context.Context) (*xiaohongshu.CreatorStats, error) {
+	b := newBrowser()
+	defer b.Close()
+
+	page := b.NewPage()
+	defer page.Close()
+
+	action := xiaohongshu.NewCreatorStatsAction(page)
+	stats, err := action.GetCreatorStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// 抓取成功后保存 cookie，保持 creator 域名 cookie 新鲜
+	if er := saveCookies(page); er != nil {
+		logrus.Warnf("保存 creator cookie 失败: %v", er)
+	}
+
+	return stats, nil
+}
+
+// warmupCreatorDomain 预热创作者中心域名，让浏览器获取 creator 专属 cookie
+func warmupCreatorDomain(page *rod.Page) {
+	logrus.Info("预热创作者中心域名...")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	pp := page.Context(ctx)
+	if err := pp.Navigate("https://creator.xiaohongshu.com/new/home"); err != nil {
+		logrus.Warnf("创作者中心预热导航失败: %v", err)
+		return
+	}
+	pp.MustWaitDOMStable()
+	time.Sleep(5 * time.Second)
+	logrus.Info("创作者中心域名预热完成")
 }

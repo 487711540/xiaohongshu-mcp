@@ -869,3 +869,39 @@ func truncate(s string, n int) string {
 	}
 	return string(runes[:n]) + "..."
 }
+
+// handleGetCreatorStats 获取创作者数据总览
+func (s *AppServer) handleGetCreatorStats(ctx context.Context) *MCPToolResult {
+	logrus.Info("MCP: 获取创作者数据总览")
+
+	stats, err := s.xiaohongshuService.GetCreatorStats(ctx)
+	if err != nil {
+		return &MCPToolResult{
+			Content: []MCPContent{{
+				Type: "text",
+				Text: "获取创作者数据失败: " + err.Error(),
+			}},
+			IsError: true,
+		}
+	}
+
+	data, _ := json.Marshal(stats)
+	text := fmt.Sprintf("创作者数据总览（%s）\n\n"+
+		"曝光数: %s\n观看数: %s\n点赞数: %s\n评论数: %s\n"+
+		"净涨粉: %s\n新增关注: %s\n取消关注: %s\n主页访客: %s\n"+
+		"封面点击率: %s\n视频完播率: %s\n收藏数: %s\n分享数: %s\n\n"+
+		"原始数据:\n%s",
+		stats.Period,
+		stats.Impressions, stats.Views, stats.Likes, stats.Comments,
+		stats.NetFollowers, stats.NewFollowers, stats.Unfollows, stats.ProfileVisitors,
+		stats.CoverClickRate, stats.VideoFinishRate, stats.Favorites, stats.Shares,
+		string(data),
+	)
+
+	return &MCPToolResult{
+		Content: []MCPContent{{
+			Type: "text",
+			Text: text,
+		}},
+	}
+}

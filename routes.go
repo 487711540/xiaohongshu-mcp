@@ -52,6 +52,7 @@ func setupRoutes(appServer *AppServer) *gin.Engine {
 		api.POST("/feeds/comment/reply", appServer.replyCommentHandler)
 		api.GET("/user/me", appServer.myProfileHandler)
 		api.POST("/notifications", appServer.getNotificationsHandler)
+		api.GET("/creator/stats", appServer.creatorStatsHandler)
 	}
 
 	return router

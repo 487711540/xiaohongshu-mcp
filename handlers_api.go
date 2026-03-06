@@ -323,3 +323,16 @@ func (s *AppServer) myProfileHandler(c *gin.Context) {
 	c.Set("account", "ai-report")
 	respondSuccess(c, map[string]any{"data": result}, "获取我的主页成功")
 }
+
+// creatorStatsHandler 获取创作者数据总览
+func (s *AppServer) creatorStatsHandler(c *gin.Context) {
+	stats, err := s.xiaohongshuService.GetCreatorStats(c.Request.Context())
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "CREATOR_STATS_FAILED",
+			"获取创作者数据失败", err.Error())
+		return
+	}
+
+	c.Set("account", "ai-report")
+	respondSuccess(c, stats, "获取创作者数据成功")
+}
