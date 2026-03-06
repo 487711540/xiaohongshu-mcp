@@ -81,12 +81,13 @@ type PostCommentResponse struct {
 
 // ReplyCommentRequest 回复评论请求
 type ReplyCommentRequest struct {
-	FeedID      string `json:"feed_id" binding:"required"`
-	XsecToken   string `json:"xsec_token" binding:"required"`
-	CommentID   string `json:"comment_id" binding:"required_without=UserID"`
-	UserID      string `json:"user_id" binding:"required_without=CommentID"`
-	Content     string `json:"content" binding:"required"`
-	MaxAttempts int    `json:"max_attempts,omitempty"` // 查找评论的最大尝试次数，默认 100
+	FeedID          string `json:"feed_id" binding:"required"`
+	XsecToken       string `json:"xsec_token" binding:"required"`
+	CommentID       string `json:"comment_id" binding:"required_without=UserID"`
+	UserID          string `json:"user_id" binding:"required_without=CommentID"`
+	Content         string `json:"content" binding:"required"`
+	ParentCommentID string `json:"parent_comment_id,omitempty"` // 父评论 ID（回复子评论时必传，用于展开子评论列表）
+	MaxAttempts     int    `json:"max_attempts,omitempty"`      // 查找评论的最大尝试次数，默认 20
 }
 
 // ReplyCommentResponse 回复评论响应
@@ -109,4 +110,11 @@ type ActionResult struct {
 	FeedID  string `json:"feed_id"`
 	Success bool   `json:"success"`
 	Message string `json:"message"`
+}
+
+// GetNotificationsRequest 获取通知请求
+type GetNotificationsRequest struct {
+	Cursor    string `json:"cursor,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	SinceUnix int64  `json:"since_unix,omitempty"`
 }

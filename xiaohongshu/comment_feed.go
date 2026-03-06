@@ -3,12 +3,19 @@ package xiaohongshu
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/sirupsen/logrus"
 )
+
+// randomSleep 在 base 基础上加 0~jitter 的随机延迟，模拟人工操作节奏
+func randomSleep(base, jitter time.Duration) {
+	d := base + time.Duration(rand.Int63n(int64(jitter)))
+	time.Sleep(d)
+}
 
 // CommentFeedAction 表示 Feed 评论动作
 type CommentFeedAction struct {
@@ -80,7 +87,8 @@ func (f *CommentFeedAction) PostComment(ctx context.Context, feedID, xsecToken, 
 }
 
 // ReplyToComment 回复指定评论
-func (f *CommentFeedAction) ReplyToComment(ctx context.Context, feedID, xsecToken, commentID, userID, content string, maxAttempts int) error {
+// parentCommentID 非空时表示回复子评论：先定位父评论、展开子评论列表、再找目标子评论
+func (f *CommentFeedAction) ReplyToComment(ctx context.Context, feedID, xsecToken, commentID, userID, content, parentCommentID string, maxAttempts int) error {
 	// 增加超时时间，因为需要滚动查找评论
 	// 注意：不使用 Context(ctx)，避免继承外部 context 的超时
 	page := f.page.Timeout(5 * time.Minute)
@@ -100,8 +108,18 @@ func (f *CommentFeedAction) ReplyToComment(ctx context.Context, feedID, xsecToke
 	// 等待评论容器加载
 	time.Sleep(2 * time.Second)
 
-	// 使用 Go 实现的查找逻辑
-	commentEl, err := findCommentElement(page, commentID, userID, maxAttempts)
+	var commentEl *rod.Element
+	var err error
+
+	if parentCommentID != "" {
+		// 回复子评论：先找父评论，展开子评论，再找目标
+		logrus.Infof("回复子评论模式: parentCommentID=%s, targetCommentID=%s", parentCommentID, commentID)
+		commentEl, err = findSubComment(page, parentCommentID, commentID, userID, maxAttempts)
+	} else {
+		// 回复一级评论
+		commentEl, err = findCommentElement(page, commentID, userID, maxAttempts)
+	}
+
 	if err != nil {
 		return fmt.Errorf("无法找到评论: %w", err)
 	}
@@ -114,7 +132,7 @@ func (f *CommentFeedAction) ReplyToComment(ctx context.Context, feedID, xsecToke
 	logrus.Info("准备点击回复按钮")
 
 	// 查找并点击回复按钮
-	replyBtn, err := commentEl.Element(".right .interactions .reply")
+	replyBtn, err := commentEl.Element(".right .info .interactions .reply")
 	if err != nil {
 		return fmt.Errorf("无法找到回复按钮: %w", err)
 	}
@@ -153,14 +171,109 @@ func (f *CommentFeedAction) ReplyToComment(ctx context.Context, feedID, xsecToke
 	return nil
 }
 
+// findSubComment 定位子评论：找到父评论 → 展开子评论 → 找目标子评论
+func findSubComment(page *rod.Page, parentCommentID, targetCommentID, targetUserID string, maxAttempts int) (*rod.Element, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 20
+	}
+
+	// 1. 先找到父评论
+	logrus.Infof("查找父评论: #comment-%s", parentCommentID)
+	parentEl, err := findCommentElement(page, parentCommentID, "", maxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("找不到父评论 %s: %w", parentCommentID, err)
+	}
+	parentEl.MustScrollIntoView()
+	time.Sleep(1 * time.Second)
+
+	// 2. 展开子评论（反复点击"展开X条回复"直到目标出现或没有更多）
+	for i := 0; i < 10; i++ {
+		// 先尝试直接找目标子评论
+		if targetCommentID != "" {
+			selector := fmt.Sprintf("#comment-%s", targetCommentID)
+			el, err := page.Timeout(2 * time.Second).Element(selector)
+			if err == nil && el != nil {
+				logrus.Infof("✓ 找到目标子评论: %s（展开 %d 次）", targetCommentID, i)
+				return el, nil
+			}
+		}
+
+		// 通过 userID 查找（子评论可能没有 #comment-{id}）
+		if targetUserID != "" {
+			if el := findSubCommentByUser(page, targetUserID); el != nil {
+				logrus.Infof("✓ 通过 userID 找到目标子评论（展开 %d 次）", i)
+				return el, nil
+			}
+		}
+
+		// 点击"展开回复"按钮
+		showMoreBtns, err := page.Elements(".show-more")
+		if err != nil || len(showMoreBtns) == 0 {
+			logrus.Info("没有更多展开按钮")
+			break
+		}
+
+		clicked := false
+		for _, btn := range showMoreBtns {
+			visible, _ := btn.Visible()
+			if !visible {
+				continue
+			}
+			text, _ := btn.Text()
+			logrus.Infof("点击展开按钮: %s", text)
+			if err := btn.Click(proto.InputMouseButtonLeft, 1); err == nil {
+				clicked = true
+				randomSleep(1*time.Second, 500*time.Millisecond)
+				break
+			}
+		}
+		if !clicked {
+			logrus.Info("没有可点击的展开按钮")
+			break
+		}
+	}
+
+	// 3. 最后再尝试一次
+	if targetCommentID != "" {
+		selector := fmt.Sprintf("#comment-%s", targetCommentID)
+		el, err := page.Timeout(2 * time.Second).Element(selector)
+		if err == nil && el != nil {
+			logrus.Infof("✓ 最终找到目标子评论: %s", targetCommentID)
+			return el, nil
+		}
+	}
+	if targetUserID != "" {
+		if el := findSubCommentByUser(page, targetUserID); el != nil {
+			logrus.Info("✓ 最终通过 userID 找到目标子评论")
+			return el, nil
+		}
+	}
+
+	return nil, fmt.Errorf("展开子评论后仍未找到 (commentID: %s, userID: %s)", targetCommentID, targetUserID)
+}
+
+// findSubCommentByUser 在子评论区域按 userID 查找
+func findSubCommentByUser(page *rod.Page, userID string) *rod.Element {
+	elements, err := page.Timeout(2 * time.Second).Elements(".reply-container .comment-item, .sub-comment-list .comment-item")
+	if err != nil || len(elements) == 0 {
+		return nil
+	}
+	for _, el := range elements {
+		userEl, err := el.Timeout(500 * time.Millisecond).Element(fmt.Sprintf(`[data-user-id="%s"]`, userID))
+		if err == nil && userEl != nil {
+			return el
+		}
+	}
+	return nil
+}
+
 // findCommentElement 查找指定评论元素（参考 feed_detail.go 的滚动逻辑）
 // maxAttempts 为调用方指定的最大尝试次数，<=0 时使用默认值 100
 func findCommentElement(page *rod.Page, commentID, userID string, maxAttempts int) (*rod.Element, error) {
 	if maxAttempts <= 0 {
-		maxAttempts = 100
+		maxAttempts = 20
 	}
 	logrus.Infof("开始查找评论 - commentID: %s, userID: %s", commentID, userID)
-	const scrollInterval = 800 * time.Millisecond
 
 	// 先滚动到评论区
 	scrollToCommentsArea(page)
@@ -176,7 +289,11 @@ func findCommentElement(page *rod.Page, commentID, userID string, maxAttempts in
 
 		// === 1. 检查是否到达底部 ===
 		if checkEndContainer(page) {
-			logrus.Info("已到达评论底部，未找到目标评论")
+			logrus.Info("检测到评论底部，执行最终查找...")
+			if el := searchCommentInCurrentView(page, commentID, userID, attempt+1); el != nil {
+				return el, nil
+			}
+			logrus.Info("已到达评论底部，最终查找未命中")
 			break
 		}
 
@@ -217,7 +334,7 @@ func findCommentElement(page *rod.Page, commentID, userID string, maxAttempts in
 			} else {
 				logrus.Warnf("未找到评论元素: %v", err)
 			}
-			time.Sleep(300 * time.Millisecond)
+			randomSleep(200*time.Millisecond, 200*time.Millisecond) // 200~400ms
 		}
 
 		// === 5. 继续向下滚动 ===
@@ -226,50 +343,56 @@ func findCommentElement(page *rod.Page, commentID, userID string, maxAttempts in
 		if err != nil {
 			logrus.Warnf("滚动失败: %v", err)
 		}
-		time.Sleep(500 * time.Millisecond)
+		randomSleep(300*time.Millisecond, 400*time.Millisecond) // 300~700ms
 
 		// === 6. 滚动后立即查找（边滚动边查找）===
-		// 优先通过 commentID 查找（使用 Timeout 避免长时间等待）
-		if commentID != "" {
-			selector := fmt.Sprintf("#comment-%s", commentID)
-			logrus.Infof("尝试通过 commentID 查找: %s", selector)
-			
-			// 使用 Timeout 避免长时间等待
-			el, err := page.Timeout(2 * time.Second).Element(selector)
-			if err == nil && el != nil {
-				logrus.Infof("✓ 通过 commentID 找到评论: %s (尝试 %d 次)", commentID, attempt+1)
-				return el, nil
-			}
-			logrus.Infof("未找到 commentID (2秒超时)")
+		if el := searchCommentInCurrentView(page, commentID, userID, attempt+1); el != nil {
+			return el, nil
 		}
 
-		// 通过 userID 查找
-		if userID != "" {
-			logrus.Infof("尝试通过 userID 查找: %s", userID)
-			
-			// 使用 Timeout 避免长时间等待
-			elements, err := page.Timeout(2 * time.Second).Elements(".comment-item, .comment, .parent-comment")
-			if err == nil && len(elements) > 0 {
-				logrus.Infof("找到 %d 个评论元素", len(elements))
-				for i, el := range elements {
-					// 快速检查，不等待
-					userEl, err := el.Timeout(500 * time.Millisecond).Element(fmt.Sprintf(`[data-user-id="%s"]`, userID))
-					if err == nil && userEl != nil {
-						logrus.Infof("✓ 通过 userID 在第 %d 个元素中找到评论: %s (尝试 %d 次)", i+1, userID, attempt+1)
-						return el, nil
-					}
-				}
-				logrus.Infof("在 %d 个元素中未找到匹配的 userID", len(elements))
-			} else {
-				logrus.Infof("获取评论元素失败或超时: %v", err)
-			}
-		}
-		
 		logrus.Infof("本次尝试未找到目标评论，继续下一轮...")
 
 		// === 7. 等待内容加载 ===
-		time.Sleep(scrollInterval)
+		randomSleep(500*time.Millisecond, 600*time.Millisecond) // 500~1100ms
 	}
 
 	return nil, fmt.Errorf("未找到评论 (commentID: %s, userID: %s), 尝试次数: %d", commentID, userID, maxAttempts)
+}
+
+func searchCommentInCurrentView(page *rod.Page, commentID, userID string, attempt int) *rod.Element {
+	// 优先通过 commentID 查找（使用 Timeout 避免长时间等待）
+	if commentID != "" {
+		selector := fmt.Sprintf("#comment-%s", commentID)
+		logrus.Infof("尝试通过 commentID 查找: %s", selector)
+
+		el, err := page.Timeout(2 * time.Second).Element(selector)
+		if err == nil && el != nil {
+			logrus.Infof("✓ 通过 commentID 找到评论: %s (尝试 %d 次)", commentID, attempt)
+			return el
+		}
+		logrus.Infof("未找到 commentID (2秒超时)")
+	}
+
+	// 通过 userID 查找
+	if userID != "" {
+		logrus.Infof("尝试通过 userID 查找: %s", userID)
+
+		elements, err := page.Timeout(2 * time.Second).Elements(".comment-item, .comment, .parent-comment")
+		if err == nil && len(elements) > 0 {
+			logrus.Infof("找到 %d 个评论元素", len(elements))
+			for i, el := range elements {
+				// 快速检查，不等待
+				userEl, err := el.Timeout(500 * time.Millisecond).Element(fmt.Sprintf(`[data-user-id="%s"]`, userID))
+				if err == nil && userEl != nil {
+					logrus.Infof("✓ 通过 userID 在第 %d 个元素中找到评论: %s (尝试 %d 次)", i+1, userID, attempt)
+					return el
+				}
+			}
+			logrus.Infof("在 %d 个元素中未找到匹配的 userID", len(elements))
+		} else {
+			logrus.Infof("获取评论元素失败或超时: %v", err)
+		}
+	}
+
+	return nil
 }

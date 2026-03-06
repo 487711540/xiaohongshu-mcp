@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -17,6 +18,11 @@ import (
 	"github.com/xpzouying/xiaohongshu-mcp/pkg/xhsutil"
 	"github.com/xpzouying/xiaohongshu-mcp/xiaohongshu"
 )
+
+// notificationsMu 保证同一时刻只有一个通知查询在运行。
+// 通知接口依赖 HijackRequests 拦截浏览器网络请求，若与其他浏览器操作并发
+// 会导致 API 响应无法被捕获，始终返回"无法获取通知数据"。
+var notificationsMu sync.Mutex
 
 // XiaohongshuService 小红书业务服务
 type XiaohongshuService struct{}
@@ -523,7 +529,7 @@ func (s *XiaohongshuService) UnfavoriteFeed(ctx context.Context, feedID, xsecTok
 }
 
 // ReplyCommentToFeed 回复指定评论
-func (s *XiaohongshuService) ReplyCommentToFeed(ctx context.Context, feedID, xsecToken, commentID, userID, content string, maxAttempts int) (*ReplyCommentResponse, error) {
+func (s *XiaohongshuService) ReplyCommentToFeed(ctx context.Context, feedID, xsecToken, commentID, userID, content, parentCommentID string, maxAttempts int) (*ReplyCommentResponse, error) {
 	b := newBrowser()
 	defer b.Close()
 
@@ -532,7 +538,7 @@ func (s *XiaohongshuService) ReplyCommentToFeed(ctx context.Context, feedID, xse
 
 	action := xiaohongshu.NewCommentFeedAction(page)
 
-	if err := action.ReplyToComment(ctx, feedID, xsecToken, commentID, userID, content, maxAttempts); err != nil {
+	if err := action.ReplyToComment(ctx, feedID, xsecToken, commentID, userID, content, parentCommentID, maxAttempts); err != nil {
 		return nil, err
 	}
 
@@ -573,6 +579,36 @@ func withBrowserPage(fn func(*rod.Page) error) error {
 	defer page.Close()
 
 	return fn(page)
+}
+
+// GetNotifications 获取通知列表（评论和回复）
+func (s *XiaohongshuService) GetNotifications(ctx context.Context, cursor string, limit int) (*xiaohongshu.NotificationsResult, error) {
+	notificationsMu.Lock()
+	defer notificationsMu.Unlock()
+
+	b := newBrowser()
+	defer b.Close()
+
+	page := b.NewPage()
+	defer page.Close()
+
+	action := xiaohongshu.NewNotificationsAction(page)
+	return action.GetNotifications(ctx, cursor, limit)
+}
+
+// GetNotificationsSince 获取指定时间之后的所有通知（自动翻页）
+func (s *XiaohongshuService) GetNotificationsSince(ctx context.Context, sinceUnix int64) (*xiaohongshu.NotificationsResult, error) {
+	notificationsMu.Lock()
+	defer notificationsMu.Unlock()
+
+	b := newBrowser()
+	defer b.Close()
+
+	page := b.NewPage()
+	defer page.Close()
+
+	action := xiaohongshu.NewNotificationsAction(page)
+	return action.GetNotificationsSince(ctx, sinceUnix)
 }
 
 // GetMyProfile 获取当前登录用户的个人信息

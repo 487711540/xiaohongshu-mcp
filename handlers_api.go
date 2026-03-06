@@ -259,7 +259,7 @@ func (s *AppServer) replyCommentHandler(c *gin.Context) {
 		return
 	}
 
-	result, err := s.xiaohongshuService.ReplyCommentToFeed(c.Request.Context(), req.FeedID, req.XsecToken, req.CommentID, req.UserID, req.Content, req.MaxAttempts)
+	result, err := s.xiaohongshuService.ReplyCommentToFeed(c.Request.Context(), req.FeedID, req.XsecToken, req.CommentID, req.UserID, req.Content, req.ParentCommentID, req.MaxAttempts)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, "REPLY_COMMENT_FAILED",
 			"回复评论失败", err.Error())
@@ -268,6 +268,36 @@ func (s *AppServer) replyCommentHandler(c *gin.Context) {
 
 	c.Set("account", "ai-report")
 	respondSuccess(c, result, result.Message)
+}
+
+// getNotificationsHandler 获取通知列表
+func (s *AppServer) getNotificationsHandler(c *gin.Context) {
+	var req GetNotificationsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		req = GetNotificationsRequest{}
+	}
+
+	if req.Limit <= 0 {
+		req.Limit = 20
+	}
+
+	var result interface{}
+	var err error
+
+	if req.SinceUnix > 0 {
+		result, err = s.xiaohongshuService.GetNotificationsSince(c.Request.Context(), req.SinceUnix)
+	} else {
+		result, err = s.xiaohongshuService.GetNotifications(c.Request.Context(), req.Cursor, req.Limit)
+	}
+
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, "GET_NOTIFICATIONS_FAILED",
+			"获取通知失败", err.Error())
+		return
+	}
+
+	c.Set("account", "ai-report")
+	respondSuccess(c, result, "获取通知成功")
 }
 
 // healthHandler 健康检查

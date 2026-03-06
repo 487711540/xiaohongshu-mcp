@@ -43,6 +43,7 @@ func NewBrowser(headless bool, options ...Option) *headless_browser.Browser {
 
 	opts := []headless_browser.Option{
 		headless_browser.WithHeadless(headless),
+		headless_browser.WithUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.7632.117 Safari/537.36"),
 	}
 	if cfg.binPath != "" {
 		opts = append(opts, headless_browser.WithChromeBinPath(cfg.binPath))
