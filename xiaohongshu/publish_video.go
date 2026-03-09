@@ -19,6 +19,7 @@ type PublishVideoContent struct {
 	Content      string
 	Tags         []string
 	VideoPath    string
+	CoverPath    string     // 可选，自定义封面图片路径
 	ScheduleTime *time.Time // 定时发布时间，nil 表示立即发布
 	Visibility   string     // 可见范围: "公开可见"(默认), "仅自己可见", "仅互关好友可见"
 	Products     []string   // 商品关键词列表，用于绑定带货商品
@@ -62,6 +63,14 @@ func (p *PublishAction) PublishVideo(ctx context.Context, content PublishVideoCo
 
 	if err := uploadVideo(page, content.VideoPath); err != nil {
 		return errors.Wrap(err, "小红书上传视频失败")
+	}
+
+	// 自定义封面：视频上传完成后、提交前修改封面
+	if content.CoverPath != "" {
+		logrus.Infof("设置自定义封面: %s", content.CoverPath)
+		if err := changeCoverOnPublishPage(page, content.CoverPath); err != nil {
+			return errors.Wrap(err, "设置自定义封面失败")
+		}
 	}
 
 	if err := submitPublishVideo(page, content.Title, content.Content, content.Tags, content.ScheduleTime, content.Visibility, content.Products); err != nil {

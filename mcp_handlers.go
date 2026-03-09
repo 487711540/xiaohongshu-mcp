@@ -201,6 +201,7 @@ func (s *AppServer) handlePublishVideo(ctx context.Context, args map[string]inte
 	title, _ := args["title"].(string)
 	content, _ := args["content"].(string)
 	videoPath, _ := args["video"].(string)
+	coverPath, _ := args["cover_path"].(string)
 	tagsInterface, _ := args["tags"].([]interface{})
 	productsInterface, _ := args["products"].([]interface{})
 
@@ -239,6 +240,7 @@ func (s *AppServer) handlePublishVideo(ctx context.Context, args map[string]inte
 		Title:      title,
 		Content:    content,
 		Video:      videoPath,
+		CoverPath:  coverPath,
 		Tags:       tags,
 		ScheduleAt: scheduleAt,
 		Visibility: visibility,
@@ -868,6 +870,38 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(runes[:n]) + "..."
+}
+
+// handleChangeCover 修改笔记封面
+func (s *AppServer) handleChangeCover(ctx context.Context, args ChangeCoverArgs) *MCPToolResult {
+	logrus.Infof("MCP: 修改笔记封面 - Note ID: %s, Cover: %s", args.NoteID, args.CoverPath)
+
+	if args.NoteID == "" {
+		return &MCPToolResult{
+			Content: []MCPContent{{Type: "text", Text: "修改封面失败: 缺少 note_id 参数"}},
+			IsError: true,
+		}
+	}
+	if args.CoverPath == "" {
+		return &MCPToolResult{
+			Content: []MCPContent{{Type: "text", Text: "修改封面失败: 缺少 cover_path 参数"}},
+			IsError: true,
+		}
+	}
+
+	if err := s.xiaohongshuService.ChangeCover(ctx, args.NoteID, args.CoverPath); err != nil {
+		return &MCPToolResult{
+			Content: []MCPContent{{Type: "text", Text: "修改封面失败: " + err.Error()}},
+			IsError: true,
+		}
+	}
+
+	return &MCPToolResult{
+		Content: []MCPContent{{
+			Type: "text",
+			Text: fmt.Sprintf("封面修改成功（笔记已重新发布） - Note ID: %s", args.NoteID),
+		}},
+	}
 }
 
 // handleGetCreatorStats 获取创作者数据总览

@@ -324,6 +324,28 @@ func (s *AppServer) myProfileHandler(c *gin.Context) {
 	respondSuccess(c, map[string]any{"data": result}, "获取我的主页成功")
 }
 
+// changeCoverHandler 修改已发布笔记的封面
+func (s *AppServer) changeCoverHandler(c *gin.Context) {
+	var req ChangeCoverRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, "INVALID_REQUEST",
+			"请求参数错误", err.Error())
+		return
+	}
+
+	if err := s.xiaohongshuService.ChangeCover(c.Request.Context(), req.NoteID, req.CoverPath); err != nil {
+		respondError(c, http.StatusInternalServerError, "CHANGE_COVER_FAILED",
+			"修改封面失败", err.Error())
+		return
+	}
+
+	respondSuccess(c, &ChangeCoverResponse{
+		NoteID:  req.NoteID,
+		Success: true,
+		Message: "封面修改成功（笔记已重新发布）",
+	}, "封面修改成功")
+}
+
 // creatorStatsHandler 获取创作者数据总览
 func (s *AppServer) creatorStatsHandler(c *gin.Context) {
 	stats, err := s.xiaohongshuService.GetCreatorStats(c.Request.Context())

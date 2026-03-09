@@ -112,6 +112,19 @@ type ActionResult struct {
 	Message string `json:"message"`
 }
 
+// ChangeCoverRequest 修改已发布笔记封面请求
+type ChangeCoverRequest struct {
+	NoteID    string `json:"note_id" binding:"required"`    // 笔记 ID
+	CoverPath string `json:"cover_path" binding:"required"` // 本地封面图片路径
+}
+
+// ChangeCoverResponse 修改封面响应
+type ChangeCoverResponse struct {
+	NoteID  string `json:"note_id"`
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+}
+
 // GetNotificationsRequest 获取通知请求
 type GetNotificationsRequest struct {
 	Cursor    string `json:"cursor,omitempty"`

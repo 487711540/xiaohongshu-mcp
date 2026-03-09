@@ -70,6 +70,7 @@ type PublishVideoRequest struct {
 	Title      string   `json:"title" binding:"required"`
 	Content    string   `json:"content" binding:"required"`
 	Video      string   `json:"video" binding:"required"`
+	CoverPath  string   `json:"cover_path,omitempty"` // 可选，自定义封面图片路径
 	Tags       []string `json:"tags,omitempty"`
 	ScheduleAt string   `json:"schedule_at,omitempty"` // 定时发布时间，ISO8601格式，为空则立即发布
 	Visibility string   `json:"visibility,omitempty"`  // 可见范围: "公开可见"(默认), "仅自己可见", "仅互关好友可见"
@@ -309,12 +310,20 @@ func (s *XiaohongshuService) PublishVideo(ctx context.Context, req *PublishVideo
 		logrus.Infof("设置定时发布时间: %s", t.Format("2006-01-02 15:04"))
 	}
 
+	// 封面文件校验（可选参数）
+	if req.CoverPath != "" {
+		if _, err := os.Stat(req.CoverPath); err != nil {
+			return nil, fmt.Errorf("封面图片不存在或不可访问: %v", err)
+		}
+	}
+
 	// 构建发布内容
 	content := xiaohongshu.PublishVideoContent{
 		Title:        req.Title,
 		Content:      req.Content,
 		Tags:         req.Tags,
 		VideoPath:    req.Video,
+		CoverPath:    req.CoverPath,
 		ScheduleTime: scheduleTime,
 		Visibility:   req.Visibility,
 		Products:     req.Products,
@@ -656,6 +665,28 @@ func (s *XiaohongshuService) GetCreatorStats(ctx context.Context) (*xiaohongshu.
 	}
 
 	return stats, nil
+}
+
+// ChangeCover 修改已发布笔记的封面（会触发重新发布）
+func (s *XiaohongshuService) ChangeCover(ctx context.Context, noteID, coverPath string) error {
+	if noteID == "" {
+		return fmt.Errorf("note_id 不能为空")
+	}
+	if coverPath == "" {
+		return fmt.Errorf("cover_path 不能为空")
+	}
+	if _, err := os.Stat(coverPath); err != nil {
+		return fmt.Errorf("封面图片不存在或不可访问: %v", err)
+	}
+
+	b := newBrowser()
+	defer b.Close()
+
+	page := b.NewPage()
+	defer page.Close()
+
+	action := xiaohongshu.NewChangeCoverAction(page)
+	return action.ChangeCover(ctx, noteID, coverPath)
 }
 
 // warmupCreatorDomain 预热创作者中心域名，让浏览器获取 creator 专属 cookie

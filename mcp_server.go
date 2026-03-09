@@ -32,10 +32,17 @@ type PublishVideoArgs struct {
 	Title      string   `json:"title" jsonschema:"内容标题（小红书限制：最多20个中文字或英文单词）"`
 	Content    string   `json:"content" jsonschema:"正文内容，不包含以#开头的标签内容，所有话题标签都用tags参数来生成和提供即可"`
 	Video      string   `json:"video" jsonschema:"本地视频绝对路径（仅支持单个视频文件，如:/Users/user/video.mp4）"`
+	CoverPath  string   `json:"cover_path,omitempty" jsonschema:"自定义封面图片路径（可选）。不填则使用视频默认帧作为封面"`
 	Tags       []string `json:"tags,omitempty" jsonschema:"话题标签列表（可选参数），如 [美食, 旅行, 生活]"`
 	ScheduleAt string   `json:"schedule_at,omitempty" jsonschema:"定时发布时间（可选），ISO8601格式如 2024-01-20T10:30:00+08:00，支持1小时至14天内。不填则立即发布"`
 	Visibility string   `json:"visibility,omitempty" jsonschema:"可见范围（可选），支持: 公开可见(默认)、仅自己可见、仅互关好友可见。不填则默认公开可见"`
 	Products   []string `json:"products,omitempty" jsonschema:"商品关键词列表（可选），用于绑定带货商品。填写商品名称或商品ID，系统会自动搜索并选择第一个匹配结果。需账号已开通商品功能。示例: [面膜, 防晒霜SPF50]"`
+}
+
+// ChangeCoverArgs 修改封面的参数
+type ChangeCoverArgs struct {
+	NoteID    string `json:"note_id" jsonschema:"笔记ID，从笔记管理或Feed列表获取"`
+	CoverPath string `json:"cover_path" jsonschema:"本地封面图片绝对路径（如:/Users/user/cover.jpg）"`
 }
 
 // SearchFeedsArgs 搜索内容的参数
@@ -408,6 +415,7 @@ func registerTools(server *mcp.Server, appServer *AppServer) {
 				"title":       args.Title,
 				"content":     args.Content,
 				"video":       args.Video,
+				"cover_path":  args.CoverPath,
 				"tags":        convertStringsToInterfaces(args.Tags),
 				"schedule_at": args.ScheduleAt,
 				"visibility":  args.Visibility,
@@ -507,7 +515,24 @@ func registerTools(server *mcp.Server, appServer *AppServer) {
 		}),
 	)
 
-	logrus.Infof("Registered %d MCP tools", 15)
+	// 工具 16: 修改笔记封面
+	mcp.AddTool(server,
+		&mcp.Tool{
+			Name: "change_cover",
+			Description: "修改已发布视频笔记的封面图。注意：此操作会触发笔记重新发布。\n" +
+				"需要提供笔记ID和本地封面图片路径。",
+			Annotations: &mcp.ToolAnnotations{
+				Title:           "Change Cover",
+				DestructiveHint: boolPtr(true),
+			},
+		},
+		withPanicRecovery("change_cover", func(ctx context.Context, req *mcp.CallToolRequest, args ChangeCoverArgs) (*mcp.CallToolResult, any, error) {
+			result := appServer.handleChangeCover(ctx, args)
+			return convertToMCPResult(result), nil, nil
+		}),
+	)
+
+	logrus.Infof("Registered %d MCP tools", 16)
 }
 
 // convertToMCPResult 将自定义的 MCPToolResult 转换为官方 SDK 的格式
