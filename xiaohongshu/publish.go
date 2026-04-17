@@ -118,6 +118,15 @@ func clickEmptyPosition(page *rod.Page) {
 func mustClickPublishTab(page *rod.Page, tabname string) error {
 	page.MustElement(`div.upload-content`).MustWaitVisible()
 
+	// 先检查目标 TAB 是否已经 active，如果是则跳过点击
+	if isTabAlreadyActive(page, tabname) {
+		logrus.Infof("发布 TAB [%s] 已处于 active 状态，跳过点击", tabname)
+		return nil
+	}
+
+	const maxBlockedRetries = 5
+	blockedCount := 0
+
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		tab, blocked, err := getTabElement(page, tabname)
@@ -133,10 +142,14 @@ func mustClickPublishTab(page *rod.Page, tabname string) error {
 		}
 
 		if blocked {
-			logrus.Info("发布 TAB 被遮挡，尝试移除遮挡")
-			removePopCover(page)
-			time.Sleep(200 * time.Millisecond)
-			continue
+			blockedCount++
+			if blockedCount <= maxBlockedRetries {
+				logrus.Infof("发布 TAB 被遮挡（第%d次），尝试移除遮挡", blockedCount)
+				removePopCover(page)
+				time.Sleep(200 * time.Millisecond)
+				continue
+			}
+			logrus.Warnf("发布 TAB 遮挡检测连续%d次，可能是误判，强制点击", blockedCount)
 		}
 
 		if err := tab.Click(proto.InputMouseButtonLeft, 1); err != nil {
@@ -151,6 +164,24 @@ func mustClickPublishTab(page *rod.Page, tabname string) error {
 	return errors.Errorf("没有找到发布 TAB - %s", tabname)
 }
 
+// isTabAlreadyActive 检查目标 TAB 是否已经处于 active 状态
+func isTabAlreadyActive(page *rod.Page, tabname string) bool {
+	elems, err := page.Elements("div.creator-tab.active")
+	if err != nil {
+		return false
+	}
+	for _, elem := range elems {
+		text, err := elem.Text()
+		if err != nil {
+			continue
+		}
+		if strings.TrimSpace(text) == tabname {
+			return true
+		}
+	}
+	return false
+}
+
 func getTabElement(page *rod.Page, tabname string) (*rod.Element, bool, error) {
 	elems, err := page.Elements("div.creator-tab")
 	if err != nil {
@@ -159,6 +190,11 @@ func getTabElement(page *rod.Page, tabname string) (*rod.Element, bool, error) {
 
 	for _, elem := range elems {
 		if !isElementVisible(elem) {
+			continue
+		}
+
+		// 过滤屏幕外的隐藏元素（新UI会渲染重复的隐藏TAB）
+		if isElementOffscreen(elem) {
 			continue
 		}
 
@@ -181,6 +217,18 @@ func getTabElement(page *rod.Page, tabname string) (*rod.Element, bool, error) {
 	}
 
 	return nil, false, nil
+}
+
+// isElementOffscreen 检查元素是否在屏幕外（坐标为负数大值）
+func isElementOffscreen(elem *rod.Element) bool {
+	result, err := elem.Eval(`() => {
+		const rect = this.getBoundingClientRect();
+		return rect.x < -1000 || rect.y < -1000;
+	}`)
+	if err != nil {
+		return false
+	}
+	return result.Value.Bool()
 }
 
 func isElementBlocked(elem *rod.Element) (bool, error) {
